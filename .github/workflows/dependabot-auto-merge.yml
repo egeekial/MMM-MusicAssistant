@@ -1,9 +1,14 @@
 name: Dependabot auto-merge
 
-# Auto-merges Dependabot PRs for minor/patch updates (and any dev-dependency
-# bump) once required status checks pass. Major runtime bumps are left for a
-# human to review. Requires repo settings: Settings -> General -> "Allow
-# auto-merge" enabled, and a branch protection rule / ruleset on `main` that
+# npm updates: minor/patch bumps and any dev-dependency bump merge themselves
+# once the required "lint" check passes. Anything else (a major bump of a runtime
+# dependency) is assigned to the repo owner, which is the only time they hear
+# about it.
+#
+# GitHub Actions updates are skipped here on purpose: GITHUB_TOKEN can never merge
+# a PR that edits .github/workflows, so those are merged by a maintainer's login.
+#
+# Requires "Allow auto-merge" in the repo settings and a ruleset on `main` that
 # requires the "lint" check (so --auto waits for CI instead of merging now).
 
 on: pull_request
@@ -15,7 +20,10 @@ permissions:
 jobs:
   auto-merge:
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    env:
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Fetch Dependabot metadata
         id: meta
@@ -23,12 +31,20 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Enable auto-merge for minor/patch/dev updates
+      - name: Enable auto-merge for routine npm updates
+        id: merge
         if: >-
-          steps.meta.outputs.update-type == 'version-update:semver-minor' ||
+          steps.meta.outputs.package-ecosystem != 'github_actions' &&
+          (steps.meta.outputs.update-type == 'version-update:semver-minor' ||
           steps.meta.outputs.update-type == 'version-update:semver-patch' ||
-          steps.meta.outputs.dependency-type == 'direct:development'
+          steps.meta.outputs.dependency-type == 'direct:development')
         run: gh pr merge --auto --squash "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Ask the owner about major runtime updates
+        if: >-
+          steps.meta.outputs.package-ecosystem != 'github_actions' &&
+          steps.merge.outcome == 'skipped'
+        run: >-
+          gh api --method POST
+          "repos/$GITHUB_REPOSITORY/issues/${{ github.event.pull_request.number }}/assignees"
+          -f "assignees[]=$GITHUB_REPOSITORY_OWNER"
