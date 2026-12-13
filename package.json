@@ -2,6 +2,7 @@
   "name": "mmm-musicassistant",
   "version": "1.0.0",
   "description": "A MagicMirror² module that shows now-playing info (artist, album, song, progress, album art) from a Music Assistant server.",
+  "type": "commonjs",
   "main": "MMM-MusicAssistant.js",
   "scripts": {
     "lint": "eslint",
