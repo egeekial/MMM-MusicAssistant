@@ -23,6 +23,9 @@ const RELEVANT_EVENTS = new Set([
 const RECONNECT_MIN_MS = 3000;
 const RECONNECT_MAX_MS = 60000;
 
+// How far playback may stray from what the frontend extrapolates before we resync.
+const DRIFT_TOLERANCE_MS = 1000;
+
 module.exports = NodeHelper.create({
   start() {
     this.config = null;
@@ -30,7 +33,11 @@ module.exports = NodeHelper.create({
     this.started = false;
     this.reconnectDelay = RECONNECT_MIN_MS;
     this.reconnectTimer = null;
-    this.lastPayloadJson = null;
+    this.refreshing = false;
+    this.refreshQueued = false;
+    this.lastPayload = null;
+    this.lastKey = null;
+    this.lastAnchor = 0;
     Log.log(`Starting node_helper for: ${this.name}`);
   },
 
@@ -41,6 +48,9 @@ module.exports = NodeHelper.create({
       if (!this.started) {
         this.started = true;
         this.connect();
+      } else if (this.lastPayload) {
+        // The browser reloaded: it has no state, and nothing may change for a while.
+        this.sendSocketNotification("NOW_PLAYING", this.lastPayload);
       }
     }
   },
@@ -106,6 +116,13 @@ module.exports = NodeHelper.create({
 
   async refresh() {
     if (!this.socket || !this.socket.connected) return;
+    // Events arrive in bursts. Run one refresh at a time and fold everything that
+    // arrives meanwhile into a single follow-up, which still sees the final state.
+    if (this.refreshing) {
+      this.refreshQueued = true;
+      return;
+    }
+    this.refreshing = true;
     try {
       const [players, queues] = await Promise.all([
         this.socket.sendCommand("players/all"),
@@ -123,25 +140,29 @@ module.exports = NodeHelper.create({
       );
     } catch (err) {
       this.log(`refresh failed: ${err.message || err}`, "error");
+    } finally {
+      this.refreshing = false;
+      if (this.refreshQueued) {
+        this.refreshQueued = false;
+        this.refresh();
+      }
     }
   },
 
   sendNowPlaying(payload) {
-    // Dedupe identical payloads to avoid needless re-renders. We intentionally
-    // ignore elapsed fields when the track is unchanged: the frontend ticks the
-    // progress bar locally, so only meaningful changes need to be pushed.
-    const dedupeKey = JSON.stringify({
-      state: payload.state,
-      title: payload.title,
-      artist: payload.artist,
-      album: payload.album,
-      imageUrl: payload.imageUrl,
-      // include a coarse elapsed so seeks/track-restarts still propagate
-      elapsed: Math.round(payload.elapsedTime || 0),
-      next: payload.nextUp
-    });
-    if (dedupeKey === this.lastPayloadJson) return;
-    this.lastPayloadJson = dedupeKey;
+    // The frontend advances the progress bar itself, so normal playback needs no
+    // traffic. Push only when the content changed or the position jumped.
+    const { elapsedTime, elapsedAt, ...content } = payload;
+    const key = JSON.stringify(content);
+    const elapsedMs = (elapsedTime || 0) * 1000;
+    // While playing, the implied start time is constant; a seek or restart moves it.
+    const anchor = payload.state === "playing" ? elapsedAt - elapsedMs : elapsedMs;
+    if (key === this.lastKey && Math.abs(anchor - this.lastAnchor) < DRIFT_TOLERANCE_MS) {
+      return;
+    }
+    this.lastKey = key;
+    this.lastAnchor = anchor;
+    this.lastPayload = payload;
     this.sendSocketNotification("NOW_PLAYING", payload);
   },
 

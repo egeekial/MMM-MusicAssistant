@@ -39,7 +39,6 @@ Module.register("MMM-MusicAssistant", {
     this.nowPlaying = null;
     this.lastPlaying = null; // last non-idle payload, kept across idle gaps
     this.ticker = null;
-    this.barWidthPx = 0; // measured lazily; used to position the knob in px
     Log.info(`Starting module: ${this.name}`);
     this.sendSocketNotification("START", this.config);
     this.startTicker();
@@ -50,8 +49,8 @@ Module.register("MMM-MusicAssistant", {
       const prev = this.nowPlaying;
       this.nowPlaying = payload;
 
-      // The backend pushes a fresh payload roughly once a second to keep elapsed
-      // time in sync. We avoid MagicMirror's animated updateDom wherever we can,
+      // The backend pushes a payload when something changed or playback jumped
+      // (seek, restart, drift). We avoid MagicMirror's animated updateDom wherever we can,
       // because it fades the whole module out-and-in (a visible flash) and reloads
       // the album art. Three tiers, cheapest first:
       //   1. Nothing meaningful changed -> just resync the local progress ticker.
@@ -110,6 +109,8 @@ Module.register("MMM-MusicAssistant", {
       prev.artist !== next.artist ||
       prev.album !== next.album ||
       prev.imageUrl !== next.imageUrl ||
+      prev.isRadio !== next.isRadio ||
+      prev.duration !== next.duration ||
       JSON.stringify(prev.nextUp) !== JSON.stringify(next.nextUp)
     );
   },
@@ -232,13 +233,9 @@ Module.register("MMM-MusicAssistant", {
     const ratio = duration > 0 ? Math.min(1, elapsed / duration) : 0;
 
     const bar = document.getElementById(`mma-bar-${this.identifier}`);
-    if (bar) {
-      // Measure the bar width lazily, the first time we see it on screen, so the
-      // knob can be positioned in px. (We can't measure at build time: MM swaps
-      // animated DOM in via a delayed setTimeout, so the bar isn't laid out yet.)
-      if (!this.barWidthPx) this.barWidthPx = bar.clientWidth || 0;
-      this.applyBarRatio(bar, ratio);
-    }
+    // Fill and knob both derive their position from this one variable in CSS, so
+    // they can't drift apart when the bar's width changes. Never measure it here.
+    if (bar) bar.style.setProperty("--mma-pct", ratio);
 
     const elapsedEl = document.getElementById(`mma-elapsed-${this.identifier}`);
     if (elapsedEl) elapsedEl.textContent = this.formatTime(elapsed);
@@ -247,30 +244,6 @@ Module.register("MMM-MusicAssistant", {
     if (remainEl && duration > 0) {
       remainEl.textContent = `-${this.formatTime(duration - elapsed)}`;
     }
-  },
-
-  /**
-   * Drive the progress bar via CSS variables on the .mma-bar element. The fill
-   * scales with --mma-pct (0..1); the knob translates by --mma-knob-x (px along
-   * the measured bar width). Both animate via `transform`, i.e. on the compositor
-   * thread, so the smoothing transition is cheap (no per-frame repaint).
-   */
-  applyBarRatio(bar, ratio) {
-    bar.style.setProperty("--mma-pct", ratio);
-    bar.style.setProperty("--mma-knob-x", `${(this.barWidthPx || 0) * ratio}px`);
-  },
-
-  /**
-   * Nudge a progress tick once the freshly-built card is actually on screen.
-   * MagicMirror inserts animated DOM after ~animationSpeed/2 ms, so we wait past
-   * that; tickProgress then measures the bar width and positions the knob,
-   * instead of leaving it parked at the left edge until the next 1s tick.
-   */
-  measureBarSoon() {
-    setTimeout(
-      () => this.tickProgress(),
-      (this.config.animationSpeed || 0) + 60
-    );
   },
 
   // ----------------------------------------------------------------------- DOM
@@ -391,13 +364,11 @@ Module.register("MMM-MusicAssistant", {
       "--mma-anim",
       `${Math.round(this.config.updateProgressInterval * 0.9)}ms`
     );
-    this.applyBarRatio(bar, ratio);
-    this.measureBarSoon();
+    bar.style.setProperty("--mma-pct", ratio);
     const fill = document.createElement("div");
     fill.className = "mma-bar-fill";
     bar.appendChild(fill);
-    // Knob is a sibling of the fill so the fill's scaleX never distorts it; both
-    // read --mma-pct inherited from the bar.
+    // Knob is a sibling of the fill so the fill's scaleX never distorts it.
     const knob = document.createElement("div");
     knob.className = "mma-bar-knob";
     bar.appendChild(knob);
@@ -484,6 +455,7 @@ Module.register("MMM-MusicAssistant", {
   },
 
   resume() {
+    this.tickProgress(); // catch up now instead of showing a stale position
     this.startTicker();
   }
 });
