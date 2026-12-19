@@ -22,11 +22,11 @@
     "url": "https://github.com/egeekial/MMM-MusicAssistant"
   },
   "dependencies": {
-    "ws": "^8.23.2"
+    "ws": "^8.23.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "globals": "^17.15.0"
   }
 }
