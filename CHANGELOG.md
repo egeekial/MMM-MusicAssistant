@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Recover after a network drop: the connection is pinged every 30s and dropped
+  (then reconnected) if the server stops answering or a command times out.
+  Previously a Wi-Fi blip could leave the module silently frozen until restart.
+
 ## [1.0.0] - 2026-06-13
 
 ### Added

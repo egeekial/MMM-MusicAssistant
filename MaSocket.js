@@ -21,23 +21,32 @@ const crypto = require("crypto");
 
 const AUTH_SCHEMA_VERSION = 28;
 
+// A network drop (e.g. Wi-Fi) can leave the socket open with nobody on the other
+// end, and no "close" ever arrives. Ping the server on this interval; if the last
+// ping got no pong, treat the connection as dead and terminate it.
+const HEARTBEAT_MS = 30000;
+
 class MaSocket {
   /**
    * @param {object} opts
    * @param {string} opts.serverUrl  Base HTTP(S) url, e.g. http://192.168.1.50:8095
    * @param {string} [opts.token]    Long-lived token (required for schema >= 28)
    * @param {function} [opts.log]    Logger function (msg, level)
+   * @param {number} [opts.heartbeatMs] Ping interval; a missed pong drops the link
    */
   constructor(opts) {
     this.serverUrl = (opts.serverUrl || "").replace(/\/+$/, "");
     this.token = opts.token || "";
     this.log = opts.log || (() => {});
+    this.heartbeatMs = opts.heartbeatMs || HEARTBEAT_MS;
 
     this.ws = null;
     this.serverInfo = null;
     this.connected = false;
 
     this._pending = new Map(); // message_id -> { resolve, reject, timer }
+    this._heartbeat = null;
+    this._alive = false;
     this._handlers = { ready: null, event: null, close: null, error: null };
   }
 
@@ -87,6 +96,7 @@ class MaSocket {
       this.ws = ws;
 
       ws.on("message", (raw) => {
+        this._alive = true;
         let msg;
         try {
           msg = JSON.parse(raw.toString());
@@ -101,6 +111,10 @@ class MaSocket {
         this.log("websocket open");
       });
 
+      ws.on("pong", () => {
+        this._alive = true;
+      });
+
       ws.on("error", (err) => {
         this.log(`websocket error: ${err.message || err}`, "error");
         this._emit("error", err);
@@ -110,6 +124,7 @@ class MaSocket {
       ws.on("close", (code) => {
         this.log(`websocket closed (code ${code})`);
         this.connected = false;
+        this._stopHeartbeat();
         this._rejectAllPending(new Error("connection closed"));
         this._emit("close", code);
         finish(new Error(`connection closed (code ${code})`));
@@ -136,6 +151,7 @@ class MaSocket {
           this.log("authenticated");
         }
         this.connected = true;
+        this._startHeartbeat();
         this._emit("ready", this.serverInfo);
         finish();
       } catch (err) {
@@ -175,6 +191,9 @@ class MaSocket {
         if (this._pending.has(messageId)) {
           this._pending.delete(messageId);
           reject(new Error(`command "${command}" timed out`));
+          // A healthy server answers well within the timeout; silence means the
+          // link is likely dead, so drop it and let the caller reconnect.
+          this._terminate(`command "${command}" timed out`);
         }
       }, timeoutMs);
       this._pending.set(messageId, { resolve, reject, timer });
@@ -189,6 +208,39 @@ class MaSocket {
     });
   }
 
+  _startHeartbeat() {
+    this._stopHeartbeat();
+    this._alive = true;
+    this._heartbeat = setInterval(() => {
+      if (!this.ws) return;
+      if (!this._alive) {
+        this._terminate(`no response in ${this.heartbeatMs / 1000}s`);
+        return;
+      }
+      this._alive = false;
+      try {
+        this.ws.ping();
+      } catch {
+        /* a failed ping shows up as a missing pong on the next tick */
+      }
+    }, this.heartbeatMs);
+  }
+
+  _stopHeartbeat() {
+    if (this._heartbeat) {
+      clearInterval(this._heartbeat);
+      this._heartbeat = null;
+    }
+  }
+
+  /** Kill a connection that has gone silent. The "close" handler then fires. */
+  _terminate(reason) {
+    if (!this.ws) return;
+    this.log(`connection looks dead (${reason}); dropping it`, "warn");
+    this._stopHeartbeat();
+    this.ws.terminate();
+  }
+
   _rejectAllPending(err) {
     for (const [, entry] of this._pending) {
       clearTimeout(entry.timer);
@@ -198,6 +250,7 @@ class MaSocket {
   }
 
   close() {
+    this._stopHeartbeat();
     this._rejectAllPending(new Error("closing"));
     if (this.ws) {
       try {
