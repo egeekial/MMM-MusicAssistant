@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Radio streams now show the current track's album and cover when Music Assistant
+  provides them, instead of no album and the station's logo.
 - Recover after a network drop: the connection is pinged every 30s and dropped
   (then reconnected) if the server stops answering or a command times out.
   Previously a Wi-Fi blip could leave the module silently frozen until restart.

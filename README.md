@@ -11,7 +11,7 @@ by default).
 
 ## Features
 
-- Artist · song · album (album hidden automatically for radio streams)
+- Artist · song · album (for radio, the album shows when the stream provides one)
 - Total length, elapsed time and remaining time
 - Smooth progress/slider bar that ticks locally every second (no network spam)
 - Album / cover art from Music Assistant's image proxy
@@ -75,7 +75,7 @@ Add the module to the `modules` array in `~/MagicMirror/config/config.js`:
 | `player`                 | string  | `""`                      | Preferred player by `player_id` or display name. Auto-falls back to any playing player. Empty = always show whatever is playing. |
 | `layout`                 | string  | `"background"`            | `"background"` (blurred art behind the card) or `"beside"` (art left, text right). |
 | `backgroundBlur`         | boolean | `true`                    | `background` layout only. `false` skips the GPU-heavy blurred-art layer and uses a flat dark panel instead. See [Screen goes black](#screen-goes-black-cursor-still-visible). |
-| `showAlbum`              | boolean | `true`                    | Show the album line (always hidden for radio). |
+| `showAlbum`              | boolean | `true`                    | Show the album line (for radio, only when the stream provides an album). |
 | `showProgressBar`        | boolean | `true`                    | Show the progress bar and time labels. |
 | `showNextUp`             | boolean | `true`                    | Show the "Next up" list. |
 | `maxNextUp`              | number  | `3`                       | Max number of upcoming items to show. |

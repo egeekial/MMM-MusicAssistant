@@ -9,7 +9,7 @@ export default defineConfig([
   js.configs.recommended,
   {
     // Node.js (CommonJS) files: node_helper + server-side helpers + scripts
-    files: ["node_helper.js", "MaSocket.js", "MaState.js", "scripts/**/*.js"],
+    files: ["node_helper.js", "MaSocket.js", "MaState.js", "scripts/**/*.js", "test/**/*.js"],
     languageOptions: {
       sourceType: "commonjs",
       globals: {
