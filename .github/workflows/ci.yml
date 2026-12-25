@@ -16,5 +16,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --run lint
+      - run: node --run test
       # Catches a dependency update that lints fine but breaks at load time.
       - run: node -e 'require("./MaSocket.js"); require("./MaState.js")'

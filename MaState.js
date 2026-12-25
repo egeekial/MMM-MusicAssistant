@@ -50,8 +50,21 @@ function resolveQueue(players, queues, preferred) {
   return pinnedQueue;
 }
 
+/** What a radio stream says is playing right now (StreamMetadata), or null. */
+function streamMeta(item, isRadio) {
+  const meta = isRadio && item && item.streamdetails && item.streamdetails.stream_metadata;
+  return meta && meta.title ? meta : null;
+}
+
 /** Extract title/artist/album from a queue item, handling radio stream titles. */
 function extractMeta(item, media, isRadio) {
+  // Music Assistant already parsed the stream's metadata, album included. The media
+  // item is only the station, and stream_title is a lossy "Artist - Title" string.
+  const live = streamMeta(item, isRadio);
+  if (live) {
+    return { title: live.title, artist: live.artist || "", album: live.album || "" };
+  }
+
   let title = "";
   let artist = "";
   let album = "";
@@ -138,6 +151,47 @@ function imageUrl(image, size, serverInfo, preferredBase, fit) {
   );
 }
 
+/** True for hosts only reachable on the local network, which weserv.nl can't fetch. */
+function isLocalHost(host) {
+  return (
+    !host.includes(".") || // bare names, and bracketed IPv6 literals
+    /\.(local|lan|home|internal|home\.arpa)$/i.test(host) ||
+    /^(10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(host)
+  );
+}
+
+/**
+ * Resolve a radio stream's cover (a plain URL, not a MediaItemImage) to a
+ * browser-loadable URL. Parameters are as for imageUrl. Returns "" if unusable.
+ */
+function streamImageUrl(rawUrl, size, serverInfo, preferredBase, fit) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return "";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+
+  // Without a track cover, Music Assistant sends the station image through its own
+  // proxy. Its base_url may not be reachable from the mirror, so use ours.
+  const proxied = url.pathname.match(/\/imageproxy(\/.*)?$/);
+  if (proxied) {
+    const base = preferredBase || (serverInfo && serverInfo.base_url) || url.origin;
+    url.searchParams.set("size", size);
+    return `${base.replace(/\/+$/, "")}${proxied[0]}${url.search}`;
+  }
+
+  if (isLocalHost(url.hostname)) return url.href;
+  return imageUrl(
+    { path: url.href, remotely_accessible: true },
+    size,
+    serverInfo,
+    preferredBase,
+    fit
+  );
+}
+
 /**
  * Build the normalized NOW_PLAYING payload from a resolved queue.
  * @param {object|null} queue
@@ -158,6 +212,12 @@ function buildPayload(queue, opts) {
   const { title, artist, album } = extractMeta(item, media, isRadio);
   const img = (it, md) =>
     imageUrl(pickImage(it, md), o.imageSize, o.serverInfo, o.preferredBase, "contain");
+  // A radio stream's current cover beats the station's logo.
+  const live = streamMeta(item, isRadio);
+  const liveImg = (size, fit) =>
+    live && live.image_url
+      ? streamImageUrl(live.image_url, size, o.serverInfo, o.preferredBase, fit)
+      : "";
   // The blurred background is heavily blurred anyway, so it loads a small image
   // (a fraction of the GPU texture / decode memory of the full-size art). This is
   // the key guard against GPU-memory creep over repeated play/stop cycles. It uses
@@ -177,15 +237,15 @@ function buildPayload(queue, opts) {
     state: queue.state,
     title,
     artist,
-    album: isRadio ? "" : album,
+    album,
     isRadio: !!isRadio,
     duration: item && item.duration ? item.duration : 0,
     elapsedTime: queue.elapsed_time || 0,
     elapsedAt: queue.elapsed_time_last_updated
       ? Math.round(queue.elapsed_time_last_updated * 1000)
       : Date.now(),
-    imageUrl: img(item, media),
-    bgImageUrl: bgImg(item, media),
+    imageUrl: liveImg(o.imageSize, "contain") || img(item, media),
+    bgImageUrl: liveImg(BG_IMAGE_SIZE, "cover") || bgImg(item, media),
     nextUp: nextUp.slice(0, o.maxNextUp || 3)
   };
 }

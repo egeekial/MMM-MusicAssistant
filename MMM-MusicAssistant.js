@@ -126,7 +126,7 @@ Module.register("MMM-MusicAssistant", {
     if (!!prev.artist !== !!next.artist) return false;
     if (!!prev.imageUrl !== !!next.imageUrl) return false;
 
-    const albumShown = (x) => this.config.showAlbum && !!x.album && !x.isRadio;
+    const albumShown = (x) => this.config.showAlbum && !!x.album;
     if (albumShown(prev) !== albumShown(next)) return false;
 
     const progShown = (x) =>
@@ -158,7 +158,7 @@ Module.register("MMM-MusicAssistant", {
 
     setText("title", next.title || "");
     if (next.artist) setText("artist", next.artist);
-    if (this.config.showAlbum && next.album && !next.isRadio) {
+    if (this.config.showAlbum && next.album) {
       setText("album", next.album);
     }
 
@@ -331,7 +331,7 @@ Module.register("MMM-MusicAssistant", {
       info.appendChild(artist);
     }
 
-    if (this.config.showAlbum && np.album && !np.isRadio) {
+    if (this.config.showAlbum && np.album) {
       const album = document.createElement("div");
       album.className = "mma-album dimmed";
       album.id = `mma-album-${this.identifier}`;
